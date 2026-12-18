@@ -1,13 +1,27 @@
 # conformance
 
-`lwd-conformance` runs read-only checks against a Zcash light-wallet server and says which ones fail and why.
+[![ci](https://github.com/PharosWatch/conformance/actions/workflows/ci.yml/badge.svg)](https://github.com/PharosWatch/conformance/actions/workflows/ci.yml)
+
+`lwd-conformance` checks whether a Zcash light-wallet server answers the wallet protocol consistently, and says which checks fail and why. Part of [PharosWatch](https://github.com/PharosWatch).
+
+A server can look healthy by height alone and still fail to serve blocks to wallets. These checks look for that.
+
+## Quick start
+
+Needs Python 3.11 or newer.
 
 ```sh
 make install
 .venv/bin/lwd-conformance check zec.rocks:443
-.venv/bin/lwd-conformance check 127.0.0.1:9067 --plaintext --json
 ```
-Exit code is 0 when no required check failed, 1 otherwise.
+
+| Option | Meaning |
+|---|---|
+| `--plaintext` | Unencrypted connection, for local servers |
+| `--timeout N` | Seconds per call (default 10) |
+| `--json` | Machine-readable output |
+
+The exit code is 0 when no required check fails and 1 otherwise, so it works in CI.
 
 ## Checks (v0)
 | id | Rule |
@@ -23,6 +37,16 @@ Exit code is 0 when no required check failed, 1 otherwise.
 | subtree.roots | `GetSubtreeRoots` returns at most `maxEntries` roots, 32 bytes each |
 | block.unknown | *(advisory)* `GetBlock` far above the tip returns an error |
 
-These are consistency and sanity checks derived from the comments in the pinned `.proto` files, **not an official conformance suite**. v0 samples one block height. Nothing is sent to the network except read calls. Disputed checks: open an issue with the protocol text.
+## How to read a result
 
-First results from public servers are in the grant pack findings (not claims about uptime).
+These are consistency and sanity checks derived from comments in the pinned `.proto` files. They are **not an official conformance suite**. The current version samples one block height, so a server that fails only on some blocks can pass. All calls are reads.
+
+If you think a check is wrong, open an issue and quote the protocol text.
+
+## Development
+
+`make test` runs the checks against a fake server with injected faults. `make lint` and `make format` check style.
+
+## License
+
+MIT
