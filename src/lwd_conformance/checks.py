@@ -1,0 +1,238 @@
+"""The checks. Each takes a Context and returns a Result; none may raise.
+
+These are consistency and sanity checks derived from the comments in the pinned
+lightwallet-protocol .proto files. They are not an official conformance test. Every
+check names the rpc and the proto rule it relies on, so a server maintainer can dispute it.
+Checks are read-only: nothing here sends a transaction.
+"""
+
+from __future__ import annotations
+
+import re
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+
+import grpc
+
+from . import service_pb2 as pb
+
+PASS, FAIL, WARN, SKIP = "pass", "fail", "warn", "skip"
+HASH_LEN = 32
+HEX = re.compile(r"^[0-9a-fA-F]+$")
+SAPLING_ACTIVATION = {"main": 419200, "test": 280000}
+TIP_SLACK = 2  # blocks a server may move between two calls
+DEPTH = 10  # blocks behind the tip used for historical reads, to stay clear of reorgs
+
+
+@dataclass
+class Result:
+    id: str
+    title: str
+    status: str
+    detail: str = ""
+    rpc: str = ""
+    advisory: bool = False  # advisory checks warn instead of fail
+
+
+@dataclass
+class Context:
+    stub: object
+    timeout: float
+    info: object | None = None
+    tip: int | None = None
+    notes: dict = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Check:
+    id: str
+    title: str
+    rpc: str
+    fn: Callable[[Context], tuple[str, str]]
+    advisory: bool = False
+
+
+def _rpc_error(exc: grpc.RpcError) -> str:
+    return f"{exc.code().name}: {exc.details()}"[:200]
+
+
+def _info(ctx: Context):
+    if ctx.info is None:
+        ctx.info = ctx.stub.GetLightdInfo(pb.Empty(), timeout=ctx.timeout)
+    return ctx.info
+
+
+def _tip(ctx: Context) -> int:
+    if ctx.tip is None:
+        ctx.tip = int(ctx.stub.GetLatestBlock(pb.ChainSpec(), timeout=ctx.timeout).height)
+    return ctx.tip
+
+
+def check_info_fields(ctx: Context):
+    i = _info(ctx)
+    problems = []
+    if i.chainName not in ("main", "test"):
+        problems.append(f"chainName is {i.chainName!r}, expected 'main' or 'test'")
+    if not i.version:
+        problems.append("version is empty")
+    if i.blockHeight <= 0:
+        problems.append("blockHeight is 0")
+    if len(i.consensusBranchId) != 8 or not HEX.match(i.consensusBranchId):
+        problems.append(f"consensusBranchId {i.consensusBranchId!r} is not 8 hex characters")
+    want = SAPLING_ACTIVATION.get(i.chainName)
+    if want and i.saplingActivationHeight != want:
+        problems.append(f"saplingActivationHeight is {i.saplingActivationHeight}, expected {want} for {i.chainName}")
+    return (
+        (FAIL, "; ".join(problems)) if problems else (PASS, f"{i.chainName}, {i.version}, branch {i.consensusBranchId}")
+    )
+
+
+def check_latest_block(ctx: Context):
+    b = ctx.stub.GetLatestBlock(pb.ChainSpec(), timeout=ctx.timeout)
+    ctx.tip = int(b.height)
+    if b.height <= 0:
+        return FAIL, "height is 0"
+    if len(b.hash) != HASH_LEN:
+        return FAIL, f"hash is {len(b.hash)} bytes, expected {HASH_LEN}"
+    return PASS, f"height {b.height}"
+
+
+def check_info_matches_latest(ctx: Context):
+    i = _info(ctx)
+    tip = _tip(ctx)
+    gap = abs(int(i.blockHeight) - tip)
+    if gap > TIP_SLACK:
+        return FAIL, f"GetLightdInfo says {i.blockHeight}, GetLatestBlock says {tip}"
+    return PASS, f"difference {gap} block(s)"
+
+
+def check_get_block(ctx: Context):
+    h = _tip(ctx) - DEPTH
+    b = ctx.stub.GetBlock(pb.BlockID(height=h), timeout=ctx.timeout)
+    ctx.notes["block"] = (h, bytes(b.hash), bytes(b.prevHash))
+    problems = []
+    if b.height != h:
+        problems.append(f"asked for {h}, got {b.height}")
+    if len(b.hash) != HASH_LEN:
+        problems.append(f"hash is {len(b.hash)} bytes")
+    if len(b.prevHash) != HASH_LEN:
+        problems.append(f"prevHash is {len(b.prevHash)} bytes")
+    return (FAIL, "; ".join(problems)) if problems else (PASS, f"block {h}")
+
+
+def check_block_range(ctx: Context):
+    tip = _tip(ctx)
+    start, end = tip - DEPTH - 2, tip - DEPTH
+    req = pb.BlockRange(start=pb.BlockID(height=start), end=pb.BlockID(height=end))
+    blocks = list(ctx.stub.GetBlockRange(req, timeout=ctx.timeout))
+    ctx.notes["range"] = {int(b.height): bytes(b.hash) for b in blocks}
+    heights = [int(b.height) for b in blocks]
+    want = list(range(start, end + 1))
+    if heights != want:
+        return FAIL, f"asked for {start}..{end}, got heights {heights}"
+    for prev, cur in zip(blocks, blocks[1:], strict=False):
+        if bytes(cur.prevHash) != bytes(prev.hash):
+            return FAIL, f"block {cur.height} prevHash does not match block {prev.height} hash"
+    return PASS, f"{len(blocks)} blocks, hash chain intact"
+
+
+def check_hash_consistent(ctx: Context):
+    if "block" not in ctx.notes or "range" not in ctx.notes:
+        return SKIP, "needs GetBlock and GetBlockRange to have worked"
+    h, block_hash, _ = ctx.notes["block"]
+    range_hash = ctx.notes["range"].get(h)
+    if range_hash is None:
+        return SKIP, f"block {h} was not in the requested range"
+    if range_hash != block_hash:
+        return FAIL, f"GetBlock and GetBlockRange disagree on the hash of block {h}"
+    return PASS, f"same hash for block {h}"
+
+
+def check_tree_state(ctx: Context):
+    h = _tip(ctx) - DEPTH
+    t = ctx.stub.GetTreeState(pb.BlockID(height=h), timeout=ctx.timeout)
+    problems = []
+    if t.height != h:
+        problems.append(f"asked for {h}, got {t.height}")
+    chain = _info(ctx).chainName
+    if t.network != chain:
+        problems.append(f"network {t.network!r} differs from chainName {chain!r}")
+    if not t.saplingTree or not HEX.match(t.saplingTree):
+        problems.append("saplingTree is empty or not hex")
+    return (FAIL, "; ".join(problems)) if problems else (PASS, f"tree state at {h}")
+
+
+def check_latest_tree_state(ctx: Context):
+    t = ctx.stub.GetLatestTreeState(pb.Empty(), timeout=ctx.timeout)
+    gap = abs(int(t.height) - _tip(ctx))
+    if gap > TIP_SLACK:
+        return FAIL, f"latest tree state is at {t.height}, tip is {ctx.tip}"
+    return PASS, f"height {t.height}"
+
+
+def check_subtree_roots(ctx: Context):
+    arg = pb.GetSubtreeRootsArg(startIndex=0, shieldedProtocol=pb.sapling, maxEntries=2)
+    roots = list(ctx.stub.GetSubtreeRoots(arg, timeout=ctx.timeout))
+    if not roots:
+        return FAIL, "no sapling subtree roots returned"
+    if len(roots) > 2:
+        return FAIL, f"asked for at most 2, got {len(roots)}"
+    for r in roots:
+        if len(r.rootHash) != HASH_LEN:
+            return FAIL, f"rootHash is {len(r.rootHash)} bytes"
+        if r.completingBlockHeight <= 0:
+            return FAIL, "completingBlockHeight is 0"
+    return PASS, f"{len(roots)} roots, maxEntries respected"
+
+
+def check_unknown_block(ctx: Context):
+    far = _tip(ctx) + 1_000_000
+    try:
+        b = ctx.stub.GetBlock(pb.BlockID(height=far), timeout=ctx.timeout)
+    except grpc.RpcError as exc:
+        return PASS, f"returned an error ({exc.code().name})"
+    return FAIL, f"returned a block for height {far} (got height {b.height}); an error is expected"
+
+
+CHECKS: list[Check] = [
+    Check("info.fields", "GetLightdInfo returns sane fields", "GetLightdInfo", check_info_fields),
+    Check("latest.block", "GetLatestBlock returns a height and 32-byte hash", "GetLatestBlock", check_latest_block),
+    Check("info.tip", "GetLightdInfo height matches GetLatestBlock", "GetLightdInfo", check_info_matches_latest),
+    Check("block.get", "GetBlock returns the block asked for", "GetBlock", check_get_block),
+    Check("block.range", "GetBlockRange is contiguous and hash-linked", "GetBlockRange", check_block_range),
+    Check("block.hash", "GetBlock and GetBlockRange agree on hashes", "GetBlock, GetBlockRange", check_hash_consistent),
+    Check("tree.get", "GetTreeState matches the height and chain", "GetTreeState", check_tree_state),
+    Check("tree.latest", "GetLatestTreeState is at the tip", "GetLatestTreeState", check_latest_tree_state),
+    Check("subtree.roots", "GetSubtreeRoots respects maxEntries", "GetSubtreeRoots", check_subtree_roots),
+    Check(
+        "block.unknown",
+        "GetBlock for a height far above the tip returns an error",
+        "GetBlock",
+        check_unknown_block,
+        advisory=True,
+    ),
+]
+
+
+def run_checks(stub, timeout: float = 10.0, checks: list[Check] | None = None) -> list[Result]:
+    ctx = Context(stub=stub, timeout=timeout)
+    results = []
+    for c in checks or CHECKS:
+        start = time.perf_counter()
+        try:
+            status, detail = c.fn(ctx)
+        except grpc.RpcError as exc:
+            status, detail = FAIL, _rpc_error(exc)
+        except Exception as exc:  # a check must never crash the run
+            status, detail = FAIL, f"{type(exc).__name__}: {exc}"[:200]
+        if status == FAIL and c.advisory:
+            status = WARN
+        detail = f"{detail} ({(time.perf_counter() - start) * 1000:.0f} ms)"
+        results.append(Result(c.id, c.title, status, detail, c.rpc, c.advisory))
+    return results
+
+
+def passed(results: list[Result]) -> bool:
+    """True when no required check failed. Warnings and skips do not fail a server."""
+    return not any(r.status == FAIL for r in results)
