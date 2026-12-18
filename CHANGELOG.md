@@ -1,0 +1,6 @@
+# Changelog
+
+## 0.1.0 (unreleased)
+- Ten read-only checks, CLI with table and JSON output, exit codes.
+- Fault-injecting fake server and 12 tests, including one test per detectable fault.
+- First run against 12 public servers on 2026-12-18: 11 passed, 1 failed `block.get`/`block.range` (see grant-pack/FINDINGS.md).
