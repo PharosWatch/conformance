@@ -47,6 +47,9 @@ def test_good_server_passes_everything(serve):
         ("wrong_tree_height", "tree.get"),
         ("wrong_network", "tree.get"),
         ("ignore_max_entries", "subtree.roots"),
+        ("truncated_range", "block.range"),
+        ("tree_block_mismatch", "tree.block"),
+        ("old_block_error", "block.sample"),
     ],
 )
 def test_each_fault_is_caught_by_its_check(serve, fault, check_id):

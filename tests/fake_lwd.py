@@ -37,17 +37,20 @@ class Fake(rpc.CompactTxStreamerServicer):
         prev = block_hash(h - 1)
         if "bad_prevhash" in self.faults and h % 2 == 0:
             prev = b"\x00" * 32
-        return cf.CompactBlock(height=h, hash=block_hash(h), prevHash=prev)
+        return cf.CompactBlock(height=h, hash=block_hash(h), prevHash=prev, time=1_700_000_000 + h)
 
     def GetBlock(self, request, context):
         if request.height > self.tip:
             if "no_error_unknown" in self.faults:
                 return cf.CompactBlock(height=0)
             context.abort(grpc.StatusCode.NOT_FOUND, "block not found")
+        if "old_block_error" in self.faults and request.height < self.tip - 500:
+            context.abort(grpc.StatusCode.INVALID_ARGUMENT, "error parsing transaction")
         return self._block(int(request.height))
 
     def GetBlockRange(self, request, context):
-        for h in range(int(request.start.height), int(request.end.height) + 1):
+        end = int(request.end.height) - (1 if "truncated_range" in self.faults else 0)
+        for h in range(int(request.start.height), end + 1):
             block = self._block(h)
             if "hash_mismatch" in self.faults and h == self.tip - 10:
                 block.hash = block_hash(h + 7)  # GetBlock and GetBlockRange now disagree
@@ -58,6 +61,8 @@ class Fake(rpc.CompactTxStreamerServicer):
         return pb.TreeState(
             network="test" if "wrong_network" in self.faults else self.chain,
             height=h + 1 if "wrong_tree_height" in self.faults else h,
+            hash=block_hash(h + 7 if "tree_block_mismatch" in self.faults else h)[::-1].hex(),
+            time=1_700_000_000 + h,
             saplingTree="ab" * 16,
         )
 

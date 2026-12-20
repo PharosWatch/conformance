@@ -23,6 +23,7 @@ HEX = re.compile(r"^[0-9a-fA-F]+$")
 SAPLING_ACTIVATION = {"main": 419200, "test": 280000}
 TIP_SLACK = 2  # blocks a server may move between two calls
 DEPTH = 10  # blocks behind the tip used for historical reads, to stay clear of reorgs
+SAMPLE_DEPTHS = (10, 1_000, 100_000)  # older heights can fail to parse while recent ones work
 
 
 @dataclass
@@ -186,6 +187,37 @@ def check_subtree_roots(ctx: Context):
     return PASS, f"{len(roots)} roots, maxEntries respected"
 
 
+def check_block_samples(ctx: Context):
+    tip = _tip(ctx)
+    heights = [tip - d for d in SAMPLE_DEPTHS if tip - d > 1]
+    if not heights:
+        return SKIP, "chain is too short to sample"
+    for h in heights:
+        try:
+            parent = ctx.stub.GetBlock(pb.BlockID(height=h - 1), timeout=ctx.timeout)
+            block = ctx.stub.GetBlock(pb.BlockID(height=h), timeout=ctx.timeout)
+        except grpc.RpcError as exc:
+            return FAIL, f"block {h}: {_rpc_error(exc)}"
+        if block.height != h:
+            return FAIL, f"asked for {h}, got {block.height}"
+        if len(block.hash) != HASH_LEN or block.prevHash != parent.hash:
+            return FAIL, f"block {h} does not link to block {h - 1}"
+    return PASS, f"heights {', '.join(map(str, heights))} served and linked"
+
+
+def check_tree_matches_block(ctx: Context):
+    h = _tip(ctx) - DEPTH
+    block = ctx.stub.GetBlock(pb.BlockID(height=h), timeout=ctx.timeout)
+    tree = ctx.stub.GetTreeState(pb.BlockID(height=h), timeout=ctx.timeout)
+    # TreeState.hash is hex in display order: the reverse of the CompactBlock hash bytes
+    want = bytes(block.hash)[::-1].hex()
+    if tree.hash.lower() != want:
+        return FAIL, f"tree state at {h} names block {tree.hash[:16]}..., GetBlock served {want[:16]}..."
+    if tree.time != block.time:
+        return FAIL, f"tree state time {tree.time} differs from block time {block.time}"
+    return PASS, f"tree state and block {h} agree"
+
+
 def check_unknown_block(ctx: Context):
     far = _tip(ctx) + 1_000_000
     try:
@@ -203,6 +235,10 @@ CHECKS: list[Check] = [
     Check("block.range", "GetBlockRange is contiguous and hash-linked", "GetBlockRange", check_block_range),
     Check("block.hash", "GetBlock and GetBlockRange agree on hashes", "GetBlock, GetBlockRange", check_hash_consistent),
     Check("tree.get", "GetTreeState matches the height and chain", "GetTreeState", check_tree_state),
+    Check(
+        "tree.block", "GetTreeState names the block GetBlock serves", "GetTreeState, GetBlock", check_tree_matches_block
+    ),
+    Check("block.sample", "Older blocks are served and linked", "GetBlock", check_block_samples),
     Check("tree.latest", "GetLatestTreeState is at the tip", "GetLatestTreeState", check_latest_tree_state),
     Check("subtree.roots", "GetSubtreeRoots respects maxEntries", "GetSubtreeRoots", check_subtree_roots),
     Check(
