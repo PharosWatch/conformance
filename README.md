@@ -33,13 +33,15 @@ The exit code is 0 when no required check fails and 1 otherwise, so it works in 
 | block.range | `GetBlockRange` returns the asked heights in order, each prevHash equals the previous hash |
 | block.hash | `GetBlock` and `GetBlockRange` agree on a block's hash |
 | tree.get | `GetTreeState` returns the asked height, the right network and a hex Sapling tree |
+| tree.block | `GetTreeState` names the same block hash and time that `GetBlock` serves |
+| block.sample | Blocks 10, 1,000 and 100,000 behind the tip are served and link to their parent |
 | tree.latest | `GetLatestTreeState` is within 2 blocks of the tip |
 | subtree.roots | `GetSubtreeRoots` returns at most `maxEntries` roots, 32 bytes each |
 | block.unknown | *(advisory)* `GetBlock` far above the tip returns an error |
 
 ## How to read a result
 
-These are consistency and sanity checks derived from comments in the pinned `.proto` files. They are **not an official conformance suite**. The current version samples one block height, so a server that fails only on some blocks can pass. All calls are reads.
+These are consistency and sanity checks derived from comments in the pinned `.proto` files. They are **not an official conformance suite**. Only a few block heights are sampled, so a server that fails on other blocks can pass. All calls are reads.
 
 If you think a check is wrong, open an issue and quote the protocol text.
 
