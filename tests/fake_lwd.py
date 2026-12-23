@@ -19,6 +19,13 @@ def block_hash(h: int) -> bytes:
 class Fake(rpc.CompactTxStreamerServicer):
     def __init__(self, tip: int = 3_000_000, chain: str = "main", faults: frozenset[str] = frozenset()):
         self.tip, self.chain, self.faults = tip, chain, faults
+        self.mined: dict[bytes, int] = {}
+
+    def GetTransaction(self, request, context):
+        h = self.mined.get(bytes(request.hash))
+        if h is None or "missing_tx" in self.faults:
+            context.abort(grpc.StatusCode.NOT_FOUND, "no such transaction")
+        return pb.RawTransaction(data=b"tx", height=h + 1 if "wrong_tx_height" in self.faults else h)
 
     def GetLightdInfo(self, request, context):
         activation = 419200 if self.chain == "main" else 280000
@@ -37,7 +44,9 @@ class Fake(rpc.CompactTxStreamerServicer):
         prev = block_hash(h - 1)
         if "bad_prevhash" in self.faults and h % 2 == 0:
             prev = b"\x00" * 32
-        return cf.CompactBlock(height=h, hash=block_hash(h), prevHash=prev, time=1_700_000_000 + h)
+        vtx = [cf.CompactTx(index=0, txid=block_hash(h + 3))]
+        self.mined[block_hash(h + 3)] = h
+        return cf.CompactBlock(height=h, hash=block_hash(h), prevHash=prev, time=1_700_000_000 + h, vtx=vtx)
 
     def GetBlock(self, request, context):
         if request.height > self.tip:

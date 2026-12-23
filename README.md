@@ -35,6 +35,7 @@ Pass several addresses to check them in one run; the exit code is 1 if any of th
 | block.get | `GetBlock(tip-10)` returns that height with 32-byte hash and prevHash |
 | block.range | `GetBlockRange` returns the asked heights in order, each prevHash equals the previous hash |
 | block.hash | `GetBlock` and `GetBlockRange` agree on a block's hash |
+| tx.get | A transaction listed in a recent block is returned by `GetTransaction` at that height |
 | tree.get | `GetTreeState` returns the asked height, the right network and a hex Sapling tree |
 | tree.block | `GetTreeState` names the same block hash and time that `GetBlock` serves |
 | block.sample | Blocks 10, 1,000 and 100,000 behind the tip are served and link to their parent |

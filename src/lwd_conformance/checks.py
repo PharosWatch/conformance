@@ -151,6 +151,24 @@ def check_hash_consistent(ctx: Context):
     return PASS, f"same hash for block {h}"
 
 
+def check_get_transaction(ctx: Context):
+    end = _tip(ctx) - DEPTH
+    req = pb.BlockRange(start=pb.BlockID(height=end - 20), end=pb.BlockID(height=end))
+    for block in ctx.stub.GetBlockRange(req, timeout=ctx.timeout):
+        if not block.vtx:
+            continue
+        txid = bytes(block.vtx[0].txid)
+        if len(txid) != HASH_LEN:
+            return FAIL, f"txid in block {block.height} is {len(txid)} bytes"
+        tx = ctx.stub.GetTransaction(pb.TxFilter(hash=txid), timeout=ctx.timeout)
+        if not tx.data:
+            return FAIL, f"no data for a transaction listed in block {block.height}"
+        if tx.height != block.height:
+            return FAIL, f"transaction listed in block {block.height} is reported at height {tx.height}"
+        return PASS, f"transaction from block {block.height} returned"
+    return SKIP, "no transactions in the sampled blocks"
+
+
 def check_tree_state(ctx: Context):
     h = _tip(ctx) - DEPTH
     t = ctx.stub.GetTreeState(pb.BlockID(height=h), timeout=ctx.timeout)
@@ -238,6 +256,7 @@ CHECKS: list[Check] = [
     Check("block.get", "GetBlock returns the block asked for", "GetBlock", check_get_block),
     Check("block.range", "GetBlockRange is contiguous and hash-linked", "GetBlockRange", check_block_range),
     Check("block.hash", "GetBlock and GetBlockRange agree on hashes", "GetBlock, GetBlockRange", check_hash_consistent),
+    Check("tx.get", "GetTransaction returns a transaction listed in a block", "GetTransaction", check_get_transaction),
     Check("tree.get", "GetTreeState matches the height and chain", "GetTreeState", check_tree_state),
     Check(
         "tree.block", "GetTreeState names the block GetBlock serves", "GetTreeState, GetBlock", check_tree_matches_block

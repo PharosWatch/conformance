@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Add: `tx.get` check (`GetTransaction` against a transaction listed in a block).
 - Add: several servers per run, `--samples`, subtree root ordering check.
 
 ## 0.1.0 (unreleased)
