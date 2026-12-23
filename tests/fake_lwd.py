@@ -72,7 +72,10 @@ class Fake(rpc.CompactTxStreamerServicer):
     def GetSubtreeRoots(self, request, context):
         count = 5 if "ignore_max_entries" in self.faults else min(int(request.maxEntries) or 5, 5)
         for i in range(count):
-            yield pb.SubtreeRoot(rootHash=b"\x01" * 32, completingBlockHeight=1000 + i)
+            yield pb.SubtreeRoot(
+                rootHash=b"\x01" * 32,
+                completingBlockHeight=1000 - i if "unordered_subtrees" in self.faults else 1000 + i,
+            )
 
 
 def start(**kw):

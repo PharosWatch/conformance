@@ -43,6 +43,7 @@ class Context:
     info: object | None = None
     tip: int | None = None
     notes: dict = field(default_factory=dict)
+    sample_depths: tuple[int, ...] = SAMPLE_DEPTHS
 
 
 @dataclass(frozen=True)
@@ -184,12 +185,15 @@ def check_subtree_roots(ctx: Context):
             return FAIL, f"rootHash is {len(r.rootHash)} bytes"
         if r.completingBlockHeight <= 0:
             return FAIL, "completingBlockHeight is 0"
+    heights = [r.completingBlockHeight for r in roots]
+    if heights != sorted(set(heights)):
+        return FAIL, f"completing heights are not increasing: {heights}"
     return PASS, f"{len(roots)} roots, maxEntries respected"
 
 
 def check_block_samples(ctx: Context):
     tip = _tip(ctx)
-    heights = [tip - d for d in SAMPLE_DEPTHS if tip - d > 1]
+    heights = [tip - d for d in ctx.sample_depths if tip - d > 1]
     if not heights:
         return SKIP, "chain is too short to sample"
     for h in heights:
@@ -251,8 +255,13 @@ CHECKS: list[Check] = [
 ]
 
 
-def run_checks(stub, timeout: float = 10.0, checks: list[Check] | None = None) -> list[Result]:
-    ctx = Context(stub=stub, timeout=timeout)
+def run_checks(
+    stub,
+    timeout: float = 10.0,
+    checks: list[Check] | None = None,
+    sample_depths: tuple[int, ...] = SAMPLE_DEPTHS,
+) -> list[Result]:
+    ctx = Context(stub=stub, timeout=timeout, sample_depths=sample_depths)
     results = []
     for c in checks or CHECKS:
         start = time.perf_counter()

@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- Add: several servers per run, `--samples`, subtree root ordering check.
+
 ## 0.1.0 (unreleased)
 - Ten read-only checks, CLI with table and JSON output, exit codes.
 - Fault-injecting fake server and 12 tests, including one test per detectable fault.

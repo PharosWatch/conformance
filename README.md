@@ -19,9 +19,12 @@ make install
 |---|---|
 | `--plaintext` | Unencrypted connection, for local servers |
 | `--timeout N` | Seconds per call (default 10) |
+| `--samples 10,1000` | Block depths behind the tip to sample |
 | `--json` | Machine-readable output |
 
 The exit code is 0 when no required check fails and 1 otherwise, so it works in CI.
+
+Pass several addresses to check them in one run; the exit code is 1 if any of them fails.
 
 ## Checks (v0)
 | id | Rule |

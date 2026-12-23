@@ -50,6 +50,7 @@ def test_good_server_passes_everything(serve):
         ("truncated_range", "block.range"),
         ("tree_block_mismatch", "tree.block"),
         ("old_block_error", "block.sample"),
+        ("unordered_subtrees", "subtree.roots"),
     ],
 )
 def test_each_fault_is_caught_by_its_check(serve, fault, check_id):
@@ -81,3 +82,18 @@ def test_cli_exit_codes_and_json(serve, capsys):
     data = json.loads(capsys.readouterr().out)
     assert data["passed"] is True and len(data["results"]) == len(CHECKS)
     assert main(["check", serve(faults=frozenset({"bad_prevhash"})), "--plaintext", "--timeout", "3"]) == 1
+
+
+def test_cli_checks_several_servers(serve, capsys):
+    good, bad = serve(), serve(faults=frozenset({"bad_prevhash"}))
+    assert main(["check", good, bad, "--plaintext", "--json", "--timeout", "3"]) == 1
+    data = json.loads(capsys.readouterr().out)
+    assert [d["passed"] for d in data] == [True, False]
+
+
+def test_cli_sample_depths(serve, capsys):
+    args = ["check", serve(faults=frozenset({"old_block_error"})), "--plaintext", "--timeout", "3"]
+    assert main([*args, "--samples", "10,100"]) == 0
+    assert main([*args, "--samples", "10,100000"]) == 1
+    with pytest.raises(SystemExit):
+        main([*args, "--samples", "0"])
