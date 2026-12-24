@@ -51,6 +51,7 @@ def test_good_server_passes_everything(serve):
         ("tree_block_mismatch", "tree.block"),
         ("old_block_error", "block.sample"),
         ("unordered_subtrees", "subtree.roots"),
+        ("subtree_block_mismatch", "subtree.roots"),
         ("missing_tx", "tx.get"),
         ("wrong_tx_height", "tx.get"),
     ],
@@ -99,3 +100,16 @@ def test_cli_sample_depths(serve, capsys):
     assert main([*args, "--samples", "10,100000"]) == 1
     with pytest.raises(SystemExit):
         main([*args, "--samples", "0"])
+
+
+def test_every_listed_fault_changes_a_result(serve):
+    for fault in fake_lwd.FAULTS:
+        results = run(serve(faults=frozenset({fault})))
+        assert any(r.status != "pass" for r in results.values()), fault
+
+
+def test_fake_server_arguments():
+    args = fake_lwd.parse(["--fault", "bad_prevhash", "--fault", "missing_tx", "--port", "0"])
+    assert args.fault == ["bad_prevhash", "missing_tx"] and args.port == 0
+    with pytest.raises(SystemExit):
+        fake_lwd.parse(["--fault", "nonsense"])

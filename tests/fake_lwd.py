@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 from concurrent import futures
 
@@ -81,15 +82,52 @@ class Fake(rpc.CompactTxStreamerServicer):
     def GetSubtreeRoots(self, request, context):
         count = 5 if "ignore_max_entries" in self.faults else min(int(request.maxEntries) or 5, 5)
         for i in range(count):
+            height = 1000 - i if "unordered_subtrees" in self.faults else 1000 + i
+            named = height + 7 if "subtree_block_mismatch" in self.faults else height
             yield pb.SubtreeRoot(
                 rootHash=b"\x01" * 32,
-                completingBlockHeight=1000 - i if "unordered_subtrees" in self.faults else 1000 + i,
+                completingBlockHash=block_hash(named)[::-1],
+                completingBlockHeight=height,
             )
 
 
-def start(**kw):
+# Every fault the fake can inject. Also the list printed by --help.
+FAULTS = (
+    "bad_info",
+    "stale_info",
+    "bad_prevhash",
+    "hash_mismatch",
+    "truncated_range",
+    "old_block_error",
+    "missing_tx",
+    "wrong_tx_height",
+    "wrong_tree_height",
+    "wrong_network",
+    "tree_block_mismatch",
+    "ignore_max_entries",
+    "unordered_subtrees",
+    "subtree_block_mismatch",
+    "no_error_unknown",
+)
+
+
+def start(port: int = 0, **kw):
     server = grpc.server(futures.ThreadPoolExecutor(max_workers=4))
     rpc.add_CompactTxStreamerServicer_to_server(Fake(**kw), server)
-    port = server.add_insecure_port("127.0.0.1:0")
+    port = server.add_insecure_port(f"127.0.0.1:{port}")
     server.start()
     return server, f"127.0.0.1:{port}"
+
+
+def parse(argv: list[str] | None = None) -> argparse.Namespace:
+    p = argparse.ArgumentParser(description="Serve a fake light-wallet server with chosen faults, on 127.0.0.1.")
+    p.add_argument("--fault", action="append", choices=FAULTS, default=[], help="repeat to combine faults")
+    p.add_argument("--port", type=int, default=9067)
+    return p.parse_args(argv)
+
+
+if __name__ == "__main__":
+    args = parse()
+    server, address = start(port=args.port, faults=frozenset(args.fault))
+    print(f"serving {address} with faults: {', '.join(args.fault) or 'none'}", flush=True)
+    server.wait_for_termination()

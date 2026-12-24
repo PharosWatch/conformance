@@ -40,7 +40,7 @@ Pass several addresses to check them in one run; the exit code is 1 if any of th
 | tree.block | `GetTreeState` names the same block hash and time that `GetBlock` serves |
 | block.sample | Blocks 10, 1,000 and 100,000 behind the tip are served and link to their parent |
 | tree.latest | `GetLatestTreeState` is within 2 blocks of the tip |
-| subtree.roots | `GetSubtreeRoots` returns at most `maxEntries` roots, 32 bytes each |
+| subtree.roots | `GetSubtreeRoots` returns at most `maxEntries` 32-byte roots, in height order, each naming the block `GetBlock` serves at that height. The root value itself is not recomputed |
 | block.unknown | *(advisory)* `GetBlock` far above the tip returns an error |
 
 ## How to read a result
@@ -48,6 +48,33 @@ Pass several addresses to check them in one run; the exit code is 1 if any of th
 These are consistency and sanity checks derived from comments in the pinned `.proto` files. They are **not an official conformance suite**. Only a few block heights are sampled, so a server that fails on other blocks can pass. All calls are reads.
 
 If you think a check is wrong, open an issue and quote the protocol text.
+
+## Try it against known faults
+
+The fake server used by the tests also runs on its own, so you can see how a check, or your own wallet or health probe, reacts to a bad server. It listens on 127.0.0.1 only.
+
+```sh
+.venv/bin/python -m tests.fake_lwd --fault bad_prevhash   # port 9067
+.venv/bin/lwd-conformance check 127.0.0.1:9067 --plaintext
+```
+
+| Fault | What the server does wrong |
+|---|---|
+| `bad_info` | Reports the wrong Sapling activation height |
+| `stale_info` | `GetLightdInfo` is 50 blocks behind `GetLatestBlock` |
+| `bad_prevhash` | Some blocks do not link to their parent |
+| `hash_mismatch` | `GetBlock` and `GetBlockRange` disagree on a hash |
+| `truncated_range` | Returns one block fewer than asked |
+| `old_block_error` | Cannot serve older blocks |
+| `missing_tx` | Cannot return a transaction listed in a block |
+| `wrong_tx_height` | Reports a transaction at the wrong height |
+| `wrong_tree_height` | Tree state is for another height |
+| `wrong_network` | Tree state names the other network |
+| `tree_block_mismatch` | Tree state names a different block |
+| `ignore_max_entries` | Returns more subtree roots than asked |
+| `unordered_subtrees` | Subtree heights go backwards |
+| `subtree_block_mismatch` | Subtree root names a different completing block |
+| `no_error_unknown` | Answers for a block that does not exist |
 
 ## Development
 

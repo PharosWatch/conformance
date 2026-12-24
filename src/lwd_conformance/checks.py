@@ -206,7 +206,15 @@ def check_subtree_roots(ctx: Context):
     heights = [r.completingBlockHeight for r in roots]
     if heights != sorted(set(heights)):
         return FAIL, f"completing heights are not increasing: {heights}"
-    return PASS, f"{len(roots)} roots, maxEntries respected"
+    for r in roots:
+        try:
+            block = ctx.stub.GetBlock(pb.BlockID(height=r.completingBlockHeight), timeout=ctx.timeout)
+        except grpc.RpcError as exc:  # serving old blocks is block.sample's job; this is not a mismatch
+            return SKIP, f"could not fetch block {r.completingBlockHeight} to compare: {_rpc_error(exc)}"
+        # The proto does not fix the byte order. Servers seen send display order (reversed); accept both.
+        if bytes(r.completingBlockHash) not in (bytes(block.hash), bytes(block.hash)[::-1]):
+            return FAIL, f"completingBlockHash does not match the block served at {r.completingBlockHeight}"
+    return PASS, f"{len(roots)} roots, completing blocks match"
 
 
 def check_block_samples(ctx: Context):
@@ -263,7 +271,9 @@ CHECKS: list[Check] = [
     ),
     Check("block.sample", "Older blocks are served and linked", "GetBlock", check_block_samples),
     Check("tree.latest", "GetLatestTreeState is at the tip", "GetLatestTreeState", check_latest_tree_state),
-    Check("subtree.roots", "GetSubtreeRoots respects maxEntries", "GetSubtreeRoots", check_subtree_roots),
+    Check(
+        "subtree.roots", "GetSubtreeRoots matches the blocks served", "GetSubtreeRoots, GetBlock", check_subtree_roots
+    ),
     Check(
         "block.unknown",
         "GetBlock for a height far above the tip returns an error",

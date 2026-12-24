@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Add: `subtree.roots` compares each completing block hash with the block served at that height.
+- Add: the fake server runs on its own (`python -m tests.fake_lwd --fault NAME`).
 - Add: `tx.get` check (`GetTransaction` against a transaction listed in a block).
 - Add: several servers per run, `--samples`, subtree root ordering check.
 
