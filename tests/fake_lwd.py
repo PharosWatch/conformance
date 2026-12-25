@@ -26,7 +26,15 @@ class Fake(rpc.CompactTxStreamerServicer):
         h = self.mined.get(bytes(request.hash))
         if h is None or "missing_tx" in self.faults:
             context.abort(grpc.StatusCode.NOT_FOUND, "no such transaction")
-        return pb.RawTransaction(data=b"tx", height=h + 1 if "wrong_tx_height" in self.faults else h)
+        return pb.RawTransaction(data=b"tx%d" % h, height=h + 1 if "wrong_tx_height" in self.faults else h)
+
+    def GetTaddressTxids(self, request, context):
+        h = int(request.range.start.height)
+        if "missing_address_tx" in self.faults:
+            return
+        if "address_range_ignored" in self.faults:
+            yield pb.RawTransaction(data=b"old", height=h - 100)
+        yield pb.RawTransaction(data=b"tx%d" % h, height=h)
 
     def GetLightdInfo(self, request, context):
         activation = 419200 if self.chain == "main" else 280000
@@ -64,6 +72,9 @@ class Fake(rpc.CompactTxStreamerServicer):
             block = self._block(h)
             if "hash_mismatch" in self.faults and h == self.tip - 10:
                 block.hash = block_hash(h + 7)  # GetBlock and GetBlockRange now disagree
+            if pb.TRANSPARENT in request.poolTypes:
+                script = b"\x76\xa9\x14" + block_hash(h)[:20] + b"\x88\xac"
+                block.vtx[0].vout.add(value=1, scriptPubKey=script)
             yield block
 
     def GetTreeState(self, request, context):
@@ -80,13 +91,15 @@ class Fake(rpc.CompactTxStreamerServicer):
         return pb.TreeState(network=self.chain, height=self.tip, saplingTree="ab" * 16)
 
     def GetSubtreeRoots(self, request, context):
+        if self.chain == "regtest":
+            return
         count = 5 if "ignore_max_entries" in self.faults else min(int(request.maxEntries) or 5, 5)
         for i in range(count):
             height = 1000 - i if "unordered_subtrees" in self.faults else 1000 + i
             named = height + 7 if "subtree_block_mismatch" in self.faults else height
             yield pb.SubtreeRoot(
                 rootHash=b"\x01" * 32,
-                completingBlockHash=block_hash(named)[::-1],
+                completingBlockHash=b"" if "empty_subtree_hash" in self.faults else block_hash(named)[::-1],
                 completingBlockHeight=height,
             )
 
@@ -108,6 +121,9 @@ FAULTS = (
     "unordered_subtrees",
     "subtree_block_mismatch",
     "no_error_unknown",
+    "empty_subtree_hash",
+    "missing_address_tx",
+    "address_range_ignored",
 )
 
 

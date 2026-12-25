@@ -1,10 +1,11 @@
 import json
+from pathlib import Path
 
 import grpc
 import pytest
 
 from lwd_conformance import service_pb2_grpc
-from lwd_conformance.checks import CHECKS, passed, run_checks
+from lwd_conformance.checks import CHECKS, _taddress, passed, run_checks
 from lwd_conformance.cli import main
 from tests import fake_lwd
 
@@ -54,6 +55,9 @@ def test_good_server_passes_everything(serve):
         ("subtree_block_mismatch", "subtree.roots"),
         ("missing_tx", "tx.get"),
         ("wrong_tx_height", "tx.get"),
+        ("empty_subtree_hash", "subtree.roots"),
+        ("missing_address_tx", "taddr.txids"),
+        ("address_range_ignored", "taddr.txids"),
     ],
 )
 def test_each_fault_is_caught_by_its_check(serve, fault, check_id):
@@ -113,3 +117,24 @@ def test_fake_server_arguments():
     assert args.fault == ["bad_prevhash", "missing_tx"] and args.port == 0
     with pytest.raises(SystemExit):
         fake_lwd.parse(["--fault", "nonsense"])
+
+
+def test_transparent_address_encoding():
+    h160 = bytes(range(20))
+    p2pkh = b"\x76\xa9\x14" + h160 + b"\x88\xac"
+    p2sh = b"\xa9\x14" + h160 + b"\x87"
+    assert [_taddress(s, c)[:2] for s in (p2pkh, p2sh) for c in ("main", "test")] == ["t1", "tm", "t3", "t2"]
+    assert _taddress(b"\x6a\x00", "main") is None
+
+
+def test_every_check_is_documented():
+    rules = (Path(__file__).parent.parent / "docs" / "RULES.md").read_text()
+    for check in CHECKS:
+        assert f"## {check.id}\n" in rules, check.id
+
+
+def test_young_regtest_chain_is_not_failed(serve):
+    results = run(serve(chain="regtest"))
+    assert results["info.fields"].status == "pass"
+    assert results["subtree.roots"].status == "skip"
+    assert passed(list(results.values()))

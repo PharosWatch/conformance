@@ -8,6 +8,7 @@ Checks are read-only: nothing here sends a transaction.
 
 from __future__ import annotations
 
+import hashlib
 import re
 import time
 from collections.abc import Callable
@@ -20,6 +21,7 @@ from . import service_pb2 as pb
 PASS, FAIL, WARN, SKIP = "pass", "fail", "warn", "skip"
 HASH_LEN = 32
 HEX = re.compile(r"^[0-9a-fA-F]+$")
+BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 SAPLING_ACTIVATION = {"main": 419200, "test": 280000}
 TIP_SLACK = 2  # blocks a server may move between two calls
 DEPTH = 10  # blocks behind the tip used for historical reads, to stay clear of reorgs
@@ -74,8 +76,8 @@ def _tip(ctx: Context) -> int:
 def check_info_fields(ctx: Context):
     i = _info(ctx)
     problems = []
-    if i.chainName not in ("main", "test"):
-        problems.append(f"chainName is {i.chainName!r}, expected 'main' or 'test'")
+    if i.chainName not in ("main", "test", "regtest"):
+        problems.append(f"chainName is {i.chainName!r}, expected 'main', 'test' or 'regtest'")
     if not i.version:
         problems.append("version is empty")
     if i.blockHeight <= 0:
@@ -85,8 +87,9 @@ def check_info_fields(ctx: Context):
     want = SAPLING_ACTIVATION.get(i.chainName)
     if want and i.saplingActivationHeight != want:
         problems.append(f"saplingActivationHeight is {i.saplingActivationHeight}, expected {want} for {i.chainName}")
+    software = f"{i.vendor or 'unknown vendor'} {i.version}"  # tells a reader which implementation this is
     return (
-        (FAIL, "; ".join(problems)) if problems else (PASS, f"{i.chainName}, {i.version}, branch {i.consensusBranchId}")
+        (FAIL, "; ".join(problems)) if problems else (PASS, f"{i.chainName}, {software}, branch {i.consensusBranchId}")
     )
 
 
@@ -153,7 +156,8 @@ def check_hash_consistent(ctx: Context):
 
 def check_get_transaction(ctx: Context):
     end = _tip(ctx) - DEPTH
-    req = pb.BlockRange(start=pb.BlockID(height=end - 20), end=pb.BlockID(height=end))
+    pools = [pb.TRANSPARENT, pb.SAPLING, pb.ORCHARD, pb.IRONWOOD]  # so coinbase-only blocks still list one
+    req = pb.BlockRange(start=pb.BlockID(height=max(end - 20, 1)), end=pb.BlockID(height=end), poolTypes=pools)
     for block in ctx.stub.GetBlockRange(req, timeout=ctx.timeout):
         if not block.vtx:
             continue
@@ -167,6 +171,55 @@ def check_get_transaction(ctx: Context):
             return FAIL, f"transaction listed in block {block.height} is reported at height {tx.height}"
         return PASS, f"transaction from block {block.height} returned"
     return SKIP, "no transactions in the sampled blocks"
+
+
+def _taddress(script: bytes, chain: str) -> str | None:
+    """The transparent address paid by a P2PKH or P2SH output script, else None."""
+    if len(script) == 25 and script[:3] == b"\x76\xa9\x14" and script[23:] == b"\x88\xac":
+        prefix, h160 = (b"\x1c\xb8" if chain == "main" else b"\x1d\x25"), script[3:23]
+    elif len(script) == 23 and script[:2] == b"\xa9\x14" and script[22:] == b"\x87":
+        prefix, h160 = (b"\x1c\xbd" if chain == "main" else b"\x1c\xba"), script[2:22]
+    else:
+        return None
+    raw = prefix + h160
+    raw += hashlib.sha256(hashlib.sha256(raw).digest()).digest()[:4]
+    number, text = int.from_bytes(raw, "big"), ""
+    while number:
+        number, rest = divmod(number, 58)
+        text = BASE58[rest] + text
+    return text  # the prefixes are never zero, so there are no leading zero bytes to keep
+
+
+def check_taddress_txids(ctx: Context):
+    end = _tip(ctx) - DEPTH
+    chain = _info(ctx).chainName
+    req = pb.BlockRange(
+        start=pb.BlockID(height=max(end - 20, 1)), end=pb.BlockID(height=end), poolTypes=[pb.TRANSPARENT]
+    )
+    found = next(
+        (
+            (int(block.height), bytes(tx.txid), address)
+            for block in ctx.stub.GetBlockRange(req, timeout=ctx.timeout)
+            for tx in block.vtx
+            for out in tx.vout
+            if (address := _taddress(bytes(out.scriptPubKey), chain))
+        ),
+        None,
+    )
+    if found is None:
+        return SKIP, "no transparent outputs returned; the server may not support poolTypes"
+    h, txid, address = found
+    query = pb.TransparentAddressBlockFilter(
+        address=address, range=pb.BlockRange(start=pb.BlockID(height=h), end=pb.BlockID(height=h))
+    )
+    listed = list(ctx.stub.GetTaddressTxids(query, timeout=ctx.timeout))
+    outside = sorted({int(t.height) for t in listed if t.height != h})
+    if outside:
+        return FAIL, f"asked for block {h} only, got transactions at heights {outside}"
+    want = ctx.stub.GetTransaction(pb.TxFilter(hash=txid), timeout=ctx.timeout).data
+    if want not in [t.data for t in listed]:
+        return FAIL, f"a transaction paying {address} in block {h} is missing ({len(listed)} returned)"
+    return PASS, f"transaction paying {address} in block {h} listed"
 
 
 def check_tree_state(ctx: Context):
@@ -194,6 +247,8 @@ def check_latest_tree_state(ctx: Context):
 def check_subtree_roots(ctx: Context):
     arg = pb.GetSubtreeRootsArg(startIndex=0, shieldedProtocol=pb.sapling, maxEntries=2)
     roots = list(ctx.stub.GetSubtreeRoots(arg, timeout=ctx.timeout))
+    if not roots and _info(ctx).chainName == "regtest":
+        return SKIP, "a regtest chain this short has no completed subtree"
     if not roots:
         return FAIL, "no sapling subtree roots returned"
     if len(roots) > 2:
@@ -211,6 +266,8 @@ def check_subtree_roots(ctx: Context):
             block = ctx.stub.GetBlock(pb.BlockID(height=r.completingBlockHeight), timeout=ctx.timeout)
         except grpc.RpcError as exc:  # serving old blocks is block.sample's job; this is not a mismatch
             return SKIP, f"could not fetch block {r.completingBlockHeight} to compare: {_rpc_error(exc)}"
+        if not r.completingBlockHash:
+            return FAIL, f"completingBlockHash is empty for the root completed at {r.completingBlockHeight}"
         # The proto does not fix the byte order. Servers seen send display order (reversed); accept both.
         if bytes(r.completingBlockHash) not in (bytes(block.hash), bytes(block.hash)[::-1]):
             return FAIL, f"completingBlockHash does not match the block served at {r.completingBlockHeight}"
@@ -265,6 +322,12 @@ CHECKS: list[Check] = [
     Check("block.range", "GetBlockRange is contiguous and hash-linked", "GetBlockRange", check_block_range),
     Check("block.hash", "GetBlock and GetBlockRange agree on hashes", "GetBlock, GetBlockRange", check_hash_consistent),
     Check("tx.get", "GetTransaction returns a transaction listed in a block", "GetTransaction", check_get_transaction),
+    Check(
+        "taddr.txids",
+        "GetTaddressTxids lists a transaction that pays the address",
+        "GetTaddressTxids",
+        check_taddress_txids,
+    ),
     Check("tree.get", "GetTreeState matches the height and chain", "GetTreeState", check_tree_state),
     Check(
         "tree.block", "GetTreeState names the block GetBlock serves", "GetTreeState, GetBlock", check_tree_matches_block

@@ -36,12 +36,15 @@ Pass several addresses to check them in one run; the exit code is 1 if any of th
 | block.range | `GetBlockRange` returns the asked heights in order, each prevHash equals the previous hash |
 | block.hash | `GetBlock` and `GetBlockRange` agree on a block's hash |
 | tx.get | A transaction listed in a recent block is returned by `GetTransaction` at that height |
+| taddr.txids | `GetTaddressTxids` for an address paid in a recent block returns that transaction, and nothing outside the asked block |
 | tree.get | `GetTreeState` returns the asked height, the right network and a hex Sapling tree |
 | tree.block | `GetTreeState` names the same block hash and time that `GetBlock` serves |
 | block.sample | Blocks 10, 1,000 and 100,000 behind the tip are served and link to their parent |
 | tree.latest | `GetLatestTreeState` is within 2 blocks of the tip |
 | subtree.roots | `GetSubtreeRoots` returns at most `maxEntries` 32-byte roots, in height order, each naming the block `GetBlock` serves at that height. The root value itself is not recomputed |
 | block.unknown | *(advisory)* `GetBlock` far above the tip returns an error |
+
+[docs/RULES.md](docs/RULES.md) gives the source of each rule and says which are protocol text and which are our own thresholds.
 
 ## How to read a result
 
@@ -74,6 +77,9 @@ The fake server used by the tests also runs on its own, so you can see how a che
 | `ignore_max_entries` | Returns more subtree roots than asked |
 | `unordered_subtrees` | Subtree heights go backwards |
 | `subtree_block_mismatch` | Subtree root names a different completing block |
+| `empty_subtree_hash` | Leaves the completing block hash of a subtree root empty |
+| `missing_address_tx` | Lists no transactions for an address that was paid |
+| `address_range_ignored` | Returns address history from outside the asked range |
 | `no_error_unknown` | Answers for a block that does not exist |
 
 ## Development
