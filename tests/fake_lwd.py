@@ -21,6 +21,7 @@ class Fake(rpc.CompactTxStreamerServicer):
     def __init__(self, tip: int = 3_000_000, chain: str = "main", faults: frozenset[str] = frozenset()):
         self.tip, self.chain, self.faults = tip, chain, faults
         self.mined: dict[bytes, int] = {}
+        self.latest_calls = 0
 
     def GetTransaction(self, request, context):
         h = self.mined.get(bytes(request.hash))
@@ -47,7 +48,9 @@ class Fake(rpc.CompactTxStreamerServicer):
         )
 
     def GetLatestBlock(self, request, context):
-        return pb.BlockID(height=self.tip, hash=block_hash(self.tip))
+        self.latest_calls += 1
+        wrong = "tip_hash_mismatch" in self.faults or ("tip_reorg_once" in self.faults and self.latest_calls == 2)
+        return pb.BlockID(height=self.tip, hash=block_hash(self.tip + 7 if wrong else self.tip))
 
     def _block(self, h: int) -> cf.CompactBlock:
         prev = block_hash(h - 1)
@@ -124,6 +127,7 @@ FAULTS = (
     "empty_subtree_hash",
     "missing_address_tx",
     "address_range_ignored",
+    "tip_hash_mismatch",
 )
 
 

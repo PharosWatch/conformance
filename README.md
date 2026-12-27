@@ -20,7 +20,7 @@ make install
 | `--plaintext` | Unencrypted connection, for local servers |
 | `--timeout N` | Seconds per call (default 10) |
 | `--samples 10,1000` | Block depths behind the tip to sample |
-| `--json` | Machine-readable output |
+| `--json` | Machine-readable output; `not_checked` on a result lists what a pass does not cover |
 
 The exit code is 0 when no required check fails and 1 otherwise, so it works in CI.
 
@@ -39,9 +39,10 @@ Pass several addresses to check them in one run; the exit code is 1 if any of th
 | taddr.txids | `GetTaddressTxids` for an address paid in a recent block returns that transaction, and nothing outside the asked block |
 | tree.get | `GetTreeState` returns the asked height, the right network and a hex Sapling tree |
 | tree.block | `GetTreeState` names the same block hash and time that `GetBlock` serves |
+| tip.agree | The tip named by `GetLatestBlock` is the block `GetBlockRange` serves and `GetTreeState` names, and links to the two before it. Retried if they differ |
 | block.sample | Blocks 10, 1,000 and 100,000 behind the tip are served and link to their parent |
 | tree.latest | `GetLatestTreeState` is within 2 blocks of the tip |
-| subtree.roots | `GetSubtreeRoots` returns at most `maxEntries` 32-byte roots, in height order, each naming the block `GetBlock` serves at that height. The root value itself is not recomputed |
+| subtree.roots | `GetSubtreeRoots` returns at most `maxEntries` 32-byte roots, in height order, each naming the block `GetBlock` serves at that height. The root value and the Orchard and Ironwood roots are reported as not checked |
 | block.unknown | *(advisory)* `GetBlock` far above the tip returns an error |
 
 [docs/RULES.md](docs/RULES.md) gives the source of each rule and says which are protocol text and which are our own thresholds.
@@ -80,6 +81,7 @@ The fake server used by the tests also runs on its own, so you can see how a che
 | `empty_subtree_hash` | Leaves the completing block hash of a subtree root empty |
 | `missing_address_tx` | Lists no transactions for an address that was paid |
 | `address_range_ignored` | Returns address history from outside the asked range |
+| `tip_hash_mismatch` | `GetLatestBlock` names a block the server does not serve |
 | `no_error_unknown` | Answers for a block that does not exist |
 
 ## Development

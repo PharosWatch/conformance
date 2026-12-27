@@ -26,6 +26,8 @@ SAPLING_ACTIVATION = {"main": 419200, "test": 280000}
 TIP_SLACK = 2  # blocks a server may move between two calls
 DEPTH = 10  # blocks behind the tip used for historical reads, to stay clear of reorgs
 SAMPLE_DEPTHS = (10, 1_000, 100_000)  # older heights can fail to parse while recent ones work
+TIP_ATTEMPTS = 3  # a new block or reorg between calls must not fail a server
+TIP_RETRY_DELAY = 2.0  # seconds
 
 
 @dataclass
@@ -36,6 +38,7 @@ class Result:
     detail: str = ""
     rpc: str = ""
     advisory: bool = False  # advisory checks warn instead of fail
+    not_checked: tuple[str, ...] = ()  # what a pass does not cover
 
 
 @dataclass
@@ -55,6 +58,7 @@ class Check:
     rpc: str
     fn: Callable[[Context], tuple[str, str]]
     advisory: bool = False
+    not_checked: tuple[str, ...] = ()
 
 
 def _rpc_error(exc: grpc.RpcError) -> str:
@@ -305,6 +309,43 @@ def check_tree_matches_block(ctx: Context):
     return PASS, f"tree state and block {h} agree"
 
 
+def _tip_problem(ctx: Context, height: int, tip_hash: bytes) -> str | None:
+    """How the blocks and tree state disagree with the tip GetLatestBlock named, or None."""
+    req = pb.BlockRange(start=pb.BlockID(height=height - 2), end=pb.BlockID(height=height))
+    blocks = list(ctx.stub.GetBlockRange(req, timeout=ctx.timeout))
+    heights = [int(b.height) for b in blocks]
+    if heights != [height - 2, height - 1, height]:
+        return f"asked for {height - 2}..{height}, got heights {heights}"
+    for prev, cur in zip(blocks, blocks[1:], strict=False):
+        if cur.prevHash != prev.hash:
+            return f"block {cur.height} does not link to block {prev.height}"
+    served = bytes(blocks[-1].hash)
+    # BlockID.hash byte order differs between server versions; accept both
+    if tip_hash not in (served, served[::-1]):
+        return f"GetLatestBlock and GetBlockRange name different blocks at {height}"
+    tree = ctx.stub.GetTreeState(pb.BlockID(height=height), timeout=ctx.timeout)
+    if tree.hash.lower() != served[::-1].hex():
+        return f"GetTreeState and GetBlockRange name different blocks at {height}"
+    return None
+
+
+def check_tip_agreement(ctx: Context):
+    for attempt in range(TIP_ATTEMPTS):
+        if attempt:
+            time.sleep(TIP_RETRY_DELAY)
+        before = ctx.stub.GetLatestBlock(pb.ChainSpec(), timeout=ctx.timeout)
+        try:
+            problem = _tip_problem(ctx, int(before.height), bytes(before.hash))
+        except grpc.RpcError as exc:
+            problem = _rpc_error(exc)
+        if problem is None:
+            return PASS, f"latest block, served blocks and tree state agree at {before.height}"
+        after = ctx.stub.GetLatestBlock(pb.ChainSpec(), timeout=ctx.timeout)
+    if after != before:
+        return SKIP, f"the tip changed during the check; last difference: {problem}"
+    return FAIL, problem
+
+
 def check_unknown_block(ctx: Context):
     far = _tip(ctx) + 1_000_000
     try:
@@ -332,10 +373,20 @@ CHECKS: list[Check] = [
     Check(
         "tree.block", "GetTreeState names the block GetBlock serves", "GetTreeState, GetBlock", check_tree_matches_block
     ),
+    Check(
+        "tip.agree",
+        "Latest block, served blocks and tree state agree on the tip",
+        "GetLatestBlock, GetBlockRange, GetTreeState",
+        check_tip_agreement,
+    ),
     Check("block.sample", "Older blocks are served and linked", "GetBlock", check_block_samples),
     Check("tree.latest", "GetLatestTreeState is at the tip", "GetLatestTreeState", check_latest_tree_state),
     Check(
-        "subtree.roots", "GetSubtreeRoots matches the blocks served", "GetSubtreeRoots, GetBlock", check_subtree_roots
+        "subtree.roots",
+        "GetSubtreeRoots matches the blocks served",
+        "GetSubtreeRoots, GetBlock",
+        check_subtree_roots,
+        not_checked=("root values", "orchard roots", "ironwood roots"),
     ),
     Check(
         "block.unknown",
@@ -366,7 +417,8 @@ def run_checks(
         if status == FAIL and c.advisory:
             status = WARN
         detail = f"{detail} ({(time.perf_counter() - start) * 1000:.0f} ms)"
-        results.append(Result(c.id, c.title, status, detail, c.rpc, c.advisory))
+        not_checked = c.not_checked if status == PASS else ()  # otherwise nothing is being over-read
+        results.append(Result(c.id, c.title, status, detail, c.rpc, c.advisory, not_checked))
     return results
 
 

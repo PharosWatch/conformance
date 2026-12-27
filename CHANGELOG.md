@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Add: `tip.agree` check (latest block, served blocks and tree state name the same tip).
+- Add: `not_checked` on results; a `subtree.roots` pass says root values and Orchard and Ironwood roots are not checked.
 - Change: regtest servers can be checked; `tx.get` asks for all pools, so quiet blocks no longer skip it.
 - Change: `info.fields` names the server software; an empty completing block hash is reported as such.
 - Add: `taddr.txids` check (`GetTaddressTxids` against an address paid in a recent block).

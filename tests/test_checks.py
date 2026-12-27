@@ -4,10 +4,15 @@ from pathlib import Path
 import grpc
 import pytest
 
-from lwd_conformance import service_pb2_grpc
+from lwd_conformance import checks, service_pb2_grpc
 from lwd_conformance.checks import CHECKS, _taddress, passed, run_checks
 from lwd_conformance.cli import main
 from tests import fake_lwd
+
+
+@pytest.fixture(autouse=True)
+def no_retry_delay(monkeypatch):
+    monkeypatch.setattr(checks, "TIP_RETRY_DELAY", 0)
 
 
 @pytest.fixture
@@ -58,14 +63,31 @@ def test_good_server_passes_everything(serve):
         ("empty_subtree_hash", "subtree.roots"),
         ("missing_address_tx", "taddr.txids"),
         ("address_range_ignored", "taddr.txids"),
+        ("tip_hash_mismatch", "tip.agree"),
     ],
 )
 def test_each_fault_is_caught_by_its_check(serve, fault, check_id):
     results = run(serve(faults=frozenset({fault})))
     assert results[check_id].status == "fail", results[check_id].detail
     others = [r for k, r in results.items() if k != check_id and r.status == "fail"]
-    # a fault may legitimately trip a dependent check, but never most of them
-    assert len(others) <= 1
+    # a fault may legitimately trip dependent checks, but never most of them
+    assert len(others) <= 2  # bad_prevhash breaks all three checks that follow parent links
+
+
+def test_a_passing_reorg_is_retried_not_failed(serve):
+    # the second GetLatestBlock call (the first one tip.agree makes) names a block that is then replaced
+    results = run(serve(faults=frozenset({"tip_reorg_once"})))
+    assert results["tip.agree"].status == "pass", results["tip.agree"].detail
+
+
+def test_what_a_pass_does_not_cover_is_reported(serve, capsys):
+    assert main(["check", serve(), "--plaintext", "--json", "--timeout", "3"]) == 0
+    results = {r["id"]: r for r in json.loads(capsys.readouterr().out)["results"]}
+    assert "root values" in results["subtree.roots"]["not_checked"]
+    assert results["block.get"]["not_checked"] == []
+    assert main(["check", serve(), "--plaintext", "--timeout", "3"]) == 0
+    assert "not checked: root values" in capsys.readouterr().out
+    assert run(serve(chain="regtest"))["subtree.roots"].not_checked == ()
 
 
 def test_unknown_block_is_advisory_only(serve):

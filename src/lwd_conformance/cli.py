@@ -36,6 +36,8 @@ def print_table(report: dict) -> None:
     results = report["results"]
     for r in results:
         print(f"{SYMBOL[r['status']]}  {r['id']:<14} {r['title']}\n      {r['detail']}")
+        if r["not_checked"]:
+            print(f"      not checked: {', '.join(r['not_checked'])}")
     good = sum(r["status"] == "pass" for r in results)
     print(f"\n{'PASSED' if report['passed'] else 'FAILED'}: {good}/{len(results)} checks passed")
 

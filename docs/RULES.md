@@ -42,6 +42,9 @@ Limits: one address and one block; spends from an address are not tested; the ne
 ## tree.block
 **Inferred.** `TreeState.hash` and `TreeState.time` must be those of the block `GetBlock` serves at that height. The hash is compared as reversed hex.
 
+## tip.agree
+**Inferred.** The last three blocks up to `GetLatestBlock.height` link to each other, the newest has the hash `GetLatestBlock` gave (either byte order), and `GetTreeState` at that height names it. A new block or reorg between calls can cause a difference, so it is tried 3 times, 2 seconds apart, and skipped if the tip was still moving on the last try. It does not watch for reorgs over longer periods.
+
 ## block.sample
 **Ours.** Blocks 10, 1,000 and 100,000 behind the tip are served and link to their parent. The protocol sets no retention depth; a wallet syncing from an old birthday needs these blocks.
 
