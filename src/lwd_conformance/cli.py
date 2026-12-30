@@ -9,7 +9,7 @@ import sys
 import grpc
 
 from . import __version__, service_pb2_grpc
-from .checks import SAMPLE_DEPTHS, passed, run_checks
+from .checks import CHECKS, SAMPLE_DEPTHS, SEND_CHECK, passed, run_checks
 
 SYMBOL = {"pass": "PASS", "fail": "FAIL", "warn": "WARN", "skip": "SKIP"}
 
@@ -28,7 +28,8 @@ def check_one(address: str, args) -> dict:
         channel = grpc.secure_channel(address, grpc.ssl_channel_credentials())
     with channel:
         stub = service_pb2_grpc.CompactTxStreamerStub(channel)
-        results = run_checks(stub, timeout=args.timeout, sample_depths=args.samples)
+        checks = [*CHECKS, SEND_CHECK] if args.send_test else CHECKS
+        results = run_checks(stub, timeout=args.timeout, checks=checks, sample_depths=args.samples)
     return {"address": address, "passed": passed(results), "results": [r.__dict__ for r in results]}
 
 
@@ -46,12 +47,17 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="lwd-conformance", description=__doc__)
     ap.add_argument("--version", action="version", version=__version__)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    c = sub.add_parser("check", help="run the read-only checks against one or more servers")
+    c = sub.add_parser("check", help="run the checks against one or more servers")
     c.add_argument("addresses", nargs="+", metavar="address", help="host:port of a light-wallet server")
     c.add_argument("--plaintext", action="store_true", help="use an unencrypted connection (local servers)")
     c.add_argument("--timeout", type=float, default=10.0, help="seconds per call")
     c.add_argument("--samples", type=depths, default=SAMPLE_DEPTHS, help="block depths to sample, e.g. 10,1000")
     c.add_argument("--json", action="store_true", help="print JSON; a list when several servers are given")
+    c.add_argument(
+        "--send-test",
+        action="store_true",
+        help="also submit invalid bytes with SendTransaction; skipped on mainnet",
+    )
     args = ap.parse_args(argv)
 
     reports = []

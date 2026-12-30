@@ -20,6 +20,7 @@ make install
 | `--plaintext` | Unencrypted connection, for local servers |
 | `--timeout N` | Seconds per call (default 10) |
 | `--samples 10,1000` | Block depths behind the tip to sample |
+| `--send-test` | Also run `send.invalid`; see below |
 | `--json` | Machine-readable output; `not_checked` on a result lists what a pass does not cover |
 
 The exit code is 0 when no required check fails and 1 otherwise, so it works in CI.
@@ -45,11 +46,17 @@ Pass several addresses to check them in one run; the exit code is 1 if any of th
 | subtree.roots | `GetSubtreeRoots` returns at most `maxEntries` 32-byte roots, in height order, each naming the block `GetBlock` serves at that height. The root value and the Orchard and Ironwood roots are reported as not checked |
 | block.unknown | *(advisory)* `GetBlock` far above the tip returns an error |
 
+One more check is off unless you pass `--send-test`, because it is the only one that is not a read:
+
+| id | Rule |
+|---|---|
+| send.invalid | `SendTransaction` with bytes that are not a transaction returns an error. Runs only on a server that says it is `test` or `regtest`; skipped otherwise |
+
 [docs/RULES.md](docs/RULES.md) gives the source of each rule and says which are protocol text and which are our own thresholds.
 
 ## How to read a result
 
-These are consistency and sanity checks derived from comments in the pinned `.proto` files. They are **not an official conformance suite**. Only a few block heights are sampled, so a server that fails on other blocks can pass. All calls are reads.
+These are consistency and sanity checks derived from comments in the pinned `.proto` files. They are **not an official conformance suite**. Only a few block heights are sampled, so a server that fails on other blocks can pass. All calls are reads unless you pass `--send-test`.
 
 If you think a check is wrong, open an issue and quote the protocol text.
 
@@ -83,6 +90,7 @@ The fake server used by the tests also runs on its own, so you can see how a che
 | `address_range_ignored` | Returns address history from outside the asked range |
 | `tip_hash_mismatch` | `GetLatestBlock` names a block the server does not serve |
 | `no_error_unknown` | Answers for a block that does not exist |
+| `accepts_invalid_tx` | Reports success for bytes that are not a transaction (needs `--chain regtest --send-test`) |
 
 ## Development
 

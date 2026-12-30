@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Add: opt-in `send.invalid` check (`--send-test`), never run on mainnet.
 - Add: `tip.agree` check (latest block, served blocks and tree state name the same tip).
 - Add: `not_checked` on results; a `subtree.roots` pass says root values and Orchard and Ironwood roots are not checked.
 - Change: regtest servers can be checked; `tx.get` asks for all pools, so quiet blocks no longer skip it.

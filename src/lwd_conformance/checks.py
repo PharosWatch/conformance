@@ -3,7 +3,8 @@
 These are consistency and sanity checks derived from the comments in the pinned
 lightwallet-protocol .proto files. They are not an official conformance test. Every
 check names the rpc and the proto rule it relies on, so a server maintainer can dispute it.
-Checks are read-only: nothing here sends a transaction.
+The default checks are read-only. The one exception is SEND_CHECK, which is opt-in, never runs on
+mainnet and submits bytes that are not a transaction.
 """
 
 from __future__ import annotations
@@ -353,6 +354,31 @@ def check_unknown_block(ctx: Context):
     except grpc.RpcError as exc:
         return PASS, f"returned an error ({exc.code().name})"
     return FAIL, f"returned a block for height {far} (got height {b.height}); an error is expected"
+
+
+NOT_A_TRANSACTION = b"pharoswatch: not a transaction"
+# Errors that mean the call never reached the server's validation, so nothing was tested
+NOT_ANSWERED = (grpc.StatusCode.UNAVAILABLE, grpc.StatusCode.DEADLINE_EXCEEDED, grpc.StatusCode.UNIMPLEMENTED)
+
+
+def check_send_invalid(ctx: Context):
+    chain = _info(ctx).chainName
+    if chain not in ("test", "regtest"):
+        return SKIP, f"only sent on test or regtest, and this server says {chain!r}"
+    try:
+        reply = ctx.stub.SendTransaction(pb.RawTransaction(data=NOT_A_TRANSACTION), timeout=ctx.timeout)
+    except grpc.RpcError as exc:
+        if exc.code() in NOT_ANSWERED:
+            return FAIL, _rpc_error(exc)
+        return PASS, f"rejected with {exc.code().name}"
+    if reply.errorCode == 0:
+        return FAIL, "reported success for bytes that are not a transaction"
+    return PASS, f"rejected with error code {reply.errorCode}"
+
+
+SEND_CHECK = Check(
+    "send.invalid", "SendTransaction rejects an invalid transaction", "SendTransaction", check_send_invalid
+)
 
 
 CHECKS: list[Check] = [

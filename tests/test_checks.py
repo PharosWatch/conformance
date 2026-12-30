@@ -129,7 +129,8 @@ def test_cli_sample_depths(serve, capsys):
 
 
 def test_every_listed_fault_changes_a_result(serve):
-    for fault in fake_lwd.FAULTS:
+    # accepts_invalid_tx only shows with the opt-in check; test_send_check covers it
+    for fault in set(fake_lwd.FAULTS) - {"accepts_invalid_tx"}:
         results = run(serve(faults=frozenset({fault})))
         assert any(r.status != "pass" for r in results.values()), fault
 
@@ -160,3 +161,27 @@ def test_young_regtest_chain_is_not_failed(serve):
     assert results["info.fields"].status == "pass"
     assert results["subtree.roots"].status == "skip"
     assert passed(list(results.values()))
+
+
+@pytest.mark.parametrize(
+    ("chain", "faults", "status"),
+    [
+        ("test", set(), "pass"),
+        ("regtest", {"accepts_invalid_tx"}, "fail"),
+        ("main", {"accepts_invalid_tx"}, "skip"),
+    ],
+)
+def test_send_check(serve, chain, faults, status):
+    addr = serve(chain=chain, faults=frozenset(faults))
+    with grpc.insecure_channel(addr) as ch:
+        stub = service_pb2_grpc.CompactTxStreamerStub(ch)
+        (result,) = run_checks(stub, timeout=3, checks=[checks.SEND_CHECK])
+    assert result.status == status, result.detail
+
+
+def test_send_check_is_opt_in(serve, capsys):
+    addr = serve(chain="test")
+    main(["check", addr, "--plaintext", "--json"])
+    assert "send.invalid" not in capsys.readouterr().out
+    main(["check", addr, "--plaintext", "--json", "--send-test"])
+    assert "send.invalid" in capsys.readouterr().out

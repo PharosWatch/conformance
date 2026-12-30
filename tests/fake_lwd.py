@@ -22,6 +22,13 @@ class Fake(rpc.CompactTxStreamerServicer):
         self.tip, self.chain, self.faults = tip, chain, faults
         self.mined: dict[bytes, int] = {}
         self.latest_calls = 0
+        self.sent: list[bytes] = []
+
+    def SendTransaction(self, request, context):
+        self.sent.append(bytes(request.data))
+        if "accepts_invalid_tx" in self.faults:
+            return pb.SendResponse(errorCode=0, errorMessage="ok")
+        return pb.SendResponse(errorCode=-22, errorMessage="TX decode failed")
 
     def GetTransaction(self, request, context):
         h = self.mined.get(bytes(request.hash))
@@ -128,6 +135,7 @@ FAULTS = (
     "missing_address_tx",
     "address_range_ignored",
     "tip_hash_mismatch",
+    "accepts_invalid_tx",
 )
 
 
@@ -143,11 +151,12 @@ def parse(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Serve a fake light-wallet server with chosen faults, on 127.0.0.1.")
     p.add_argument("--fault", action="append", choices=FAULTS, default=[], help="repeat to combine faults")
     p.add_argument("--port", type=int, default=9067)
+    p.add_argument("--chain", choices=("main", "test", "regtest"), default="main")
     return p.parse_args(argv)
 
 
 if __name__ == "__main__":
     args = parse()
-    server, address = start(port=args.port, faults=frozenset(args.fault))
+    server, address = start(port=args.port, chain=args.chain, faults=frozenset(args.fault))
     print(f"serving {address} with faults: {', '.join(args.fault) or 'none'}", flush=True)
     server.wait_for_termination()

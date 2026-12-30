@@ -54,5 +54,8 @@ Limits: one address and one block; spends from an address are not tested; the ne
 ## subtree.roots
 **Protocol and Inferred.** At most `maxEntries` Sapling roots, 32 bytes each, in increasing height order, each naming the block served at its completing height. Either byte order of the block hash is accepted. The root value is not recomputed, and Orchard and Ironwood are not sampled. Skipped on a regtest chain with no completed subtree.
 
+## send.invalid
+**Protocol and Ours, opt-in.** `SendResponse` carries a non-zero error code on failure, so bytes that are not a transaction must give a non-zero code or a gRPC error. Unavailable, timed out and unimplemented fail, because nothing was tested. Run only with `--send-test`, and only when `chainName` is `test` or `regtest`. That name is what the server reports about itself.
+
 ## block.unknown
 **Ours, advisory.** A height far above the tip should give an error. This never fails a server.
